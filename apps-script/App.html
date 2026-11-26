@@ -4,7 +4,8 @@ var S = {
   token: null, usuario: null, equipamentos: [], responsaveis: [],
   view: 'painel', selId: null, q: '', esp: 'Todas as especialidades', st: 'Todos os status',
   fechados: {}, gaveta: null, modal: null, adm: null, hist: null,
-  histFiltro: { busca: '', equipamento: '', usuario: '' }
+  histFiltro: { busca: '', equipamento: '', usuario: '' },
+  acomp: { equipamento: '', resp: '', incluirConcluidos: false }
 };
 
 var ORDEM = ['pendente', 'andamento', 'cadastro', 'concluido'];
@@ -96,6 +97,35 @@ function acharParte(id) {
 }
 function ehAdmin() { return S.usuario && S.usuario.papel === 'admin'; }
 
+/* ---- tempo decorrido ----------------------------------------------
+   As datas chegam como 'aaaa-mm-dd hh:mm:ss' no fuso do script. */
+function dataDe(txt) {
+  var m = String(txt || '').match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/);
+  if (!m) return null;
+  return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0));
+}
+function diasDesde(txt) {
+  var d = dataDe(txt);
+  if (!d) return null;
+  var n = Math.floor((Date.now() - d.getTime()) / 86400000);
+  return n < 0 ? 0 : n;
+}
+function faz(txt) {
+  var n = diasDesde(txt);
+  if (n === null) return '';
+  if (n === 0) return 'hoje';
+  if (n === 1) return 'há 1 dia';
+  if (n < 60) return 'há ' + n + ' dias';
+  return 'há ' + Math.floor(n / 30) + ' meses';
+}
+/* Acima de 30 dias o item vira alerta; acima de 15, atenção. */
+function corDoTempo(n) {
+  if (n === null) return 'var(--cinza3)';
+  if (n >= 30) return 'var(--vermelho)';
+  if (n >= 15) return 'var(--ambar)';
+  return 'var(--cinza)';
+}
+
 /* ================= login ================= */
 function entrar() {
   var u = el('lg-usuario').value.trim(), s = el('lg-senha').value;
@@ -175,6 +205,7 @@ function desenhar() {
   else if (S.view === 'equipamentos') m.innerHTML = telaEquipamentos();
   else if (S.view === 'detalhe') m.innerHTML = telaDetalhe();
   else if (S.view === 'todos') m.innerHTML = telaTodos();
+  else if (S.view === 'acompanhamento') m.innerHTML = telaAcompanhamento();
   else if (S.view === 'historico') m.innerHTML = telaHistorico();
   else if (S.view === 'admin') m.innerHTML = telaAdmin();
   else if (S.view === 'conta') m.innerHTML = telaConta();
@@ -196,16 +227,17 @@ function desenharNav() {
       ['01', 'Painel', 'painel', S.view === 'painel'],
       ['02', 'Equip.', 'equipamentos', S.view === 'equipamentos' || S.view === 'detalhe'],
       ['03', 'Cadastros', 'todos', S.view === 'todos'],
-      ['04', 'Mais', 'mais', ['mais', 'historico', 'admin', 'conta'].indexOf(S.view) >= 0]
+      ['04', 'Mais', 'mais', ['mais', 'historico', 'admin', 'conta', 'acompanhamento'].indexOf(S.view) >= 0]
     ];
   } else {
     itens = [
       ['01', 'Painel de evolução', 'painel', S.view === 'painel'],
       ['02', 'Equipamentos', 'equipamentos', S.view === 'equipamentos' || S.view === 'detalhe'],
       ['03', 'Todos os cadastros', 'todos', S.view === 'todos'],
-      ['04', 'Histórico', 'historico', S.view === 'historico']
+      ['04', 'Acompanhamento', 'acompanhamento', S.view === 'acompanhamento'],
+      ['05', 'Histórico', 'historico', S.view === 'historico']
     ];
-    if (ehAdmin()) itens.push(['05', 'Administração', 'admin', S.view === 'admin']);
+    if (ehAdmin()) itens.push(['06', 'Administração', 'admin', S.view === 'admin']);
   }
   el('nav').innerHTML = itens.map(function (i) {
     return '<button class="' + (i[3] ? 'ativo' : '') + '" onclick="ir(\'' + i[2] + '\')">' +
@@ -246,6 +278,7 @@ function telaMais() {
         '<span style="font-size:12.5px;color:var(--cinza)">' + t.conc + ' de ' + t.total + ' componentes</span></div>' +
       barras(t) + '</div>' +
     '<div class="painel"><div class="menu-mais">' +
+      '<button onclick="ir(\'acompanhamento\')">Acompanhamento<em>›</em></button>' +
       '<button onclick="ir(\'historico\')">Histórico<em>›</em></button>' +
       (ehAdmin() ? '<button onclick="ir(\'admin\')">Administração<em>›</em></button>' : '') +
       '<button onclick="ir(\'conta\')">Minha conta<em>›</em></button>' +
@@ -424,22 +457,43 @@ function seletor(campo, valor, opcoes) {
 function linhaComponente(c, e, pode, mostrarEquip) {
   var m = META[c.status];
   var temId = !!(c.idCad || '').trim();
-  return '<div class="comp">' +
+  var semResp = !String(c.resp || '').trim();
+
+  var dStatus = diasDesde(c.statusEm);
+  var dId = temId ? diasDesde(c.idCadEm) : null;
+  var tempo =
+    '<div class="c-tempo">' +
+      '<span style="color:' + corDoTempo(dStatus) + '">' +
+        (dStatus === null ? '—' : esc(faz(c.statusEm))) + '</span>' +
+      (dId === null ? '' : '<small>ID ' + esc(faz(c.idCadEm)) + '</small>') +
+    '</div>';
+
+  /* A linha inteira abre a edição; o status e os botões param o clique
+     para não disparar as duas coisas ao mesmo tempo. */
+  var abre = pode ? ' clicavel" onclick="editarComponente(\'' + c.id + '\')" title="Clique para editar'
+                  : '';
+
+  return '<div class="comp' + abre + '">' +
     '<div class="c-titulo"><div class="c-nome">' + esc(c.nome) + '</div>' +
       (c.obs ? '<div class="c-obs">' + esc(c.obs) + '</div>' : '') + '</div>' +
     '<div class="c-meta">' +
       (mostrarEquip ? '<div class="c-equip">' + esc(e.nome) + '</div>' : '') +
-      '<div class="c-id' + (temId ? '' : ' sem-id') + '">' + (temId ? esc(c.idCad) : 'sem ID') + '</div>' +
+      '<div class="c-id' + (temId ? '' : ' sem-id') + '"' +
+        (dId === null ? '' : ' title="ID informado em ' + esc(c.idCadEm) + '"') + '>' +
+        (temId ? esc(c.idCad) : 'sem ID') + '</div>' +
       '<div class="c-esp">' + esc(c.esp) + '</div>' +
-      '<div class="c-resp">' + esc(c.resp) + '</div>' +
+      '<div class="c-resp' + (semResp ? ' sem-resp' : '') + '">' +
+        (semResp ? 'sem responsável' : esc(c.resp)) + '</div>' +
+      tempo +
     '</div>' +
     (pode
-      ? '<button class="pilula" title="Toque para avançar o status" onclick="avancarStatus(\'' + c.id + '\')" ' +
+      ? '<button class="pilula" title="Toque para avançar o status" ' +
+        'onclick="event.stopPropagation();avancarStatus(\'' + c.id + '\')" ' +
         'style="border-color:' + m.bd + ';background:' + m.bg + ';color:' + m.fg + '">' + m.label + '</button>'
       : '<span class="pilula" style="border-color:' + m.bd + ';background:' + m.bg + ';color:' + m.fg + '">' + m.label + '</span>') +
     (pode ? '<div class="c-acoes">' +
-        '<button class="mini" title="Editar" onclick="editarComponente(\'' + c.id + '\')">✎</button>' +
-        '<button class="mini mini-perigo" title="Excluir" onclick="excluirComponente(\'' + c.id + '\')">✕</button></div>' : '') +
+        '<button class="mini" title="Editar" onclick="event.stopPropagation();editarComponente(\'' + c.id + '\')">✎</button>' +
+        '<button class="mini mini-perigo" title="Excluir" onclick="event.stopPropagation();excluirComponente(\'' + c.id + '\')">✕</button></div>' : '') +
     '</div>';
 }
 
@@ -459,13 +513,131 @@ function telaTodos() {
       '<input value="' + esc(S.q) + '" oninput="S.q=this.value;desenhar()" placeholder="Buscar componente, ID ou responsável...">' +
       seletor('S.st', S.st, ['Todos os status'].concat(ORDEM.map(function (k) { return META[k].label; }))) +
     '</div>' +
-    '<div class="rolagem"><div class="painel" style="min-width:880px">' +
+    '<div class="rolagem"><div class="painel" style="min-width:990px">' +
       '<div class="cab-tabela"><div style="flex:1">Componente</div><div style="width:150px">Equipamento</div>' +
         '<div style="width:104px">ID cadastro</div><div style="width:78px">Especial.</div>' +
-        '<div style="width:108px">Responsável</div><div style="width:116px">Status</div></div>' +
+        '<div style="width:108px">Responsável</div><div style="width:96px">Parado há</div>' +
+        '<div style="width:116px">Status</div></div>' +
       (itens.map(function (x) { return linhaComponente(x.c, x.e, x.e.podeEditar, true); }).join('') ||
         '<div class="vazio">Nenhum componente encontrado.</div>') +
     '</div></div></div>';
+}
+
+/* ================= tela: acompanhamento ================= */
+/* Mostra há quanto tempo cada item está parado no status atual e separa
+   o que está sem responsável — que é o que trava o cadastro. */
+function telaAcompanhamento() {
+  var f = S.acomp;
+
+  var base = todosComponentes().filter(function (x) {
+    if (f.equipamento && x.e.nome !== f.equipamento) return false;
+    if (f.resp === '__sem__') { if (String(x.c.resp || '').trim()) return false; }
+    else if (f.resp && x.c.resp !== f.resp) return false;
+    if (!f.incluirConcluidos && x.c.status === 'concluido') return false;
+    return true;
+  });
+
+  base.forEach(function (x) {
+    x.dias = diasDesde(x.c.statusEm);
+    x.diasId = diasDesde(x.c.idCadEm);
+  });
+  /* Sem carimbo vai para o fim: não dá para afirmar que está parado. */
+  base.sort(function (a, b) { return (b.dias === null ? -1 : b.dias) - (a.dias === null ? -1 : a.dias); });
+
+  var semResp = base.filter(function (x) { return !String(x.c.resp || '').trim(); });
+  var mais15 = base.filter(function (x) { return x.dias !== null && x.dias >= 15; });
+  var mais30 = base.filter(function (x) { return x.dias !== null && x.dias >= 30; });
+  var comIdParado = base.filter(function (x) {
+    return x.c.status === 'cadastro' && x.diasId !== null && x.diasId >= 30;
+  });
+  var semCarimbo = base.filter(function (x) { return x.dias === null; }).length;
+
+  var equipSemDono = S.equipamentos.filter(function (e) { return e.semDono; });
+
+  function lista(itens, vazio) {
+    if (!itens.length) return '<div class="vazio">' + esc(vazio) + '</div>';
+    return itens.map(function (x) {
+      return linhaComponente(x.c, x.e, x.e.podeEditar, true);
+    }).join('');
+  }
+
+  var respOpts = ['<option value="">Todos os responsáveis</option>',
+                  '<option value="__sem__"' + (f.resp === '__sem__' ? ' selected' : '') + '>Sem responsável</option>']
+    .concat(S.responsaveis.map(function (r) {
+      return '<option value="' + esc(r) + '"' + (f.resp === r ? ' selected' : '') + '>' + esc(r) + '</option>';
+    })).join('');
+
+  var equipOpts = ['<option value="">Todos os equipamentos</option>'].concat(
+    S.equipamentos.map(function (e) {
+      return '<option value="' + esc(e.nome) + '"' + (f.equipamento === e.nome ? ' selected' : '') + '>' + esc(e.nome) + '</option>';
+    })).join('');
+
+  return '<div class="conteudo">' +
+    (ehMobile() ? '<button class="voltar" onclick="ir(\'mais\')">← Mais</button>' : '') +
+    '<div class="cabecalho"><div><h1>Acompanhamento</h1>' +
+      '<p class="sub">Há quanto tempo cada cadastro está parado e o que aguarda responsável</p></div>' +
+      '<button class="btn-claro" style="padding:11px 16px;font-size:13px;font-weight:600" ' +
+        'onclick="exportarAcompanhamento()">Exportar Excel (.xls)</button></div>' +
+
+    '<div class="kpis">' +
+      kpi('Aguardando responsável', semResp.length, 'ninguém atribuído', semResp.length ? COR.and : null) +
+      kpi('Parados +15 dias', mais15.length, 'sem mudar de status', mais15.length ? COR.and : null) +
+      kpi('Parados +30 dias', mais30.length, 'sem mudar de status', mais30.length ? '#a3352f' : null) +
+      kpi('ID antigo em cadastro', comIdParado.length, 'ID há mais de 30 dias', comIdParado.length ? COR.cad : null) +
+    '</div>' +
+
+    (semCarimbo ? '<p style="margin-top:12px;font-size:12px;color:var(--cinza)">' + semCarimbo +
+      ' item(ns) ainda sem data de referência. Rode <b class="mono">migrarTempos()</b> uma vez no editor ' +
+      'do Apps Script para preencher o histórico antigo.</p>' : '') +
+
+    (equipSemDono.length
+      ? '<div class="divisor"><h2>Equipamentos sem responsável definido</h2><div class="linha"></div></div>' +
+        '<div class="painel" style="padding:16px 18px;display:flex;flex-wrap:wrap;gap:7px">' +
+          equipSemDono.map(function (e) {
+            return '<button class="tag tag-bloq" style="border:none;cursor:pointer" ' +
+              'onclick="abrirEquip(\'' + e.id + '\')">' + esc(e.nome) + '</button>';
+          }).join('') +
+        '</div>'
+      : '') +
+
+    '<div class="filtros">' +
+      '<select onchange="S.acomp.equipamento=this.value;desenhar()">' + equipOpts + '</select>' +
+      '<select onchange="S.acomp.resp=this.value;desenhar()">' + respOpts + '</select>' +
+      '<button class="btn-claro" style="padding:11px 14px;font-size:13px;font-weight:600" ' +
+        'onclick="S.acomp.incluirConcluidos=!S.acomp.incluirConcluidos;desenhar()">' +
+        (f.incluirConcluidos ? '✓ Mostrando concluídos' : 'Incluir concluídos') + '</button>' +
+    '</div>' +
+
+    (semResp.length
+      ? '<div class="divisor" style="margin-top:8px"><h2>Aguardando responsável</h2><div class="linha"></div>' +
+          '<span style="font-size:12px;color:var(--cinza)">' + semResp.length + ' item(ns)</span></div>' +
+        '<div class="rolagem"><div class="painel" style="min-width:990px">' +
+          lista(semResp, '') + '</div></div>'
+      : '') +
+
+    '<div class="divisor"><h2>Parados há mais tempo</h2><div class="linha"></div>' +
+      '<span style="font-size:12px;color:var(--cinza)">' + base.length + ' item(ns)</span></div>' +
+    '<div class="rolagem"><div class="painel" style="min-width:990px">' +
+      '<div class="cab-tabela"><div style="flex:1">Componente</div><div style="width:150px">Equipamento</div>' +
+        '<div style="width:104px">ID cadastro</div><div style="width:78px">Especial.</div>' +
+        '<div style="width:108px">Responsável</div><div style="width:96px">Parado há</div>' +
+        '<div style="width:116px">Status</div></div>' +
+      lista(base, 'Nada parado por aqui.') +
+    '</div></div></div>';
+}
+
+function exportarAcompanhamento() {
+  var linhas = todosComponentes().map(function (x) {
+    var d = diasDesde(x.c.statusEm), di = diasDesde(x.c.idCadEm);
+    return [x.e.nome, x.p.nome, x.c.nome, x.c.idCad || '', x.c.esp,
+            x.c.resp || 'sem responsável', META[x.c.status].label,
+            x.c.statusEm || '', d === null ? '' : d,
+            x.c.idCadEm || '', di === null ? '' : di];
+  });
+  baixar('acompanhamento_' + carimbo() + '.xls', 'application/vnd.ms-excel',
+    tabelaXls(['Equipamento', 'Parte', 'Componente', 'ID do cadastro', 'Especialidade', 'Responsável',
+               'Status', 'Neste status desde', 'Dias no status', 'ID informado em', 'Dias com o ID'], linhas));
+  toast('Arquivo gerado.');
 }
 
 /* ================= gaveta: componente ================= */
@@ -485,11 +657,12 @@ function editarComponente(id) {
   var c = achado.c;
   S.selId = achado.e.id;
   S.gaveta = { modo: 'editar', v: { id: c.id, parteId: c.parteId, nome: c.nome, idCad: c.idCad,
-    esp: c.esp, resp: c.resp, status: c.status, obs: c.obs } };
+    esp: c.esp, resp: c.resp, status: c.status, obs: c.obs },
+    tempos: { idCadEm: c.idCadEm, statusEm: c.statusEm, idOriginal: c.idCad } };
   desenhar();
 }
 function gavetaHtml() {
-  var e = equipAtual(), v = S.gaveta.v;
+  var e = equipAtual(), v = S.gaveta.v, tp = S.gaveta.tempos;
   var precisaId = v.status === 'cadastro' || v.status === 'concluido';
   var respOpts = S.responsaveis.slice();
   if (v.resp && respOpts.indexOf(v.resp) < 0) respOpts.unshift(v.resp);
@@ -513,13 +686,19 @@ function gavetaHtml() {
     '<div class="campo" style="' + (precisaId ? 'padding:12px 14px;border-radius:10px;background:#f7faff;border:1px solid #dbe6fa' : '') + '">' +
       '<span>ID do cadastro</span>' +
       '<input class="mono" value="' + esc(v.idCad) + '" oninput="S.gaveta.v.idCad=this.value" placeholder="ex.: NI-470110">' +
-      '<span class="dica">' + (precisaId ? 'Obrigatório para “Em cadastro” e “Concluído”.' : 'Opcional enquanto o status for pendente ou em andamento.') + '</span></div>' +
+      '<span class="dica">' + (precisaId ? 'Obrigatório para “Em cadastro” e “Concluído”.' : 'Opcional enquanto o status for pendente ou em andamento.') + '</span>' +
+      (tp && tp.idCadEm && v.idCad && v.idCad === tp.idOriginal
+        ? '<span class="dica" style="color:var(--tinta2)">ID informado ' + esc(faz(tp.idCadEm)) +
+          ' · ' + esc(tp.idCadEm) + '</span>' : '') + '</div>' +
     '<div class="duplo">' +
       campoSelect('Especialidade', 'esp', espOpts.map(function (x) { return [x, x]; }), v.esp) +
       campoSelect('Responsável', 'resp', respOpts.map(function (x) { return [x, x]; }), v.resp) +
     '</div>' +
     '<div class="campo"><span>Observação</span>' +
       '<textarea rows="3" oninput="S.gaveta.v.obs=this.value" placeholder="ex.: Verificar se o item já existe sob outro ID.">' + esc(v.obs) + '</textarea></div>' +
+    (tp && tp.statusEm
+      ? '<p style="font-size:11.5px;color:var(--cinza);margin-top:-4px">Neste status ' +
+        esc(faz(tp.statusEm)) + ' · desde ' + esc(tp.statusEm) + '</p>' : '') +
     '<div class="rodape-gaveta">' +
       '<button class="btn" onclick="salvarComponente()">Salvar componente</button>' +
       '<button class="btn-claro" style="padding:13px 16px" onclick="fecharGaveta()">Cancelar</button>' +
@@ -918,12 +1097,15 @@ function tabelaXls(cabecalho, linhas) {
 }
 function exportarXls() {
   var linhas = todosComponentes().map(function (x) {
+    var d = diasDesde(x.c.statusEm), di = diasDesde(x.c.idCadEm);
     return [x.e.nome, x.p.nome, x.c.nome, x.c.idCad || '', x.c.esp, x.c.resp, META[x.c.status].label, x.c.obs,
+            x.c.statusEm || '', d === null ? '' : d, x.c.idCadEm || '', di === null ? '' : di,
             x.c.atualizadoEm || '', x.c.atualizadoPor || ''];
   });
   baixar('sobressalentes_' + carimbo() + '.xls', 'application/vnd.ms-excel',
     tabelaXls(['Equipamento', 'Parte', 'Componente', 'ID do cadastro', 'Especialidade', 'Responsável', 'Status',
-               'Observação', 'Atualizado em', 'Atualizado por'], linhas));
+               'Observação', 'Neste status desde', 'Dias no status', 'ID informado em', 'Dias com o ID',
+               'Atualizado em', 'Atualizado por'], linhas));
   toast('Arquivo gerado.');
 }
 function exportarHistorico() {

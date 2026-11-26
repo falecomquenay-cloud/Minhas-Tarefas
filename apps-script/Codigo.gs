@@ -25,7 +25,7 @@ var ABAS = {
   USUARIOS:          { nome: 'Usuarios',          cab: ['id','usuario','nome','senha_hash','salt','papel','ativo','criado_em','ultimo_login'] },
   EQUIPAMENTOS:      { nome: 'Equipamentos',      cab: ['id','nome','ordem','criado_em','criado_por'] },
   PARTES:            { nome: 'Partes',            cab: ['id','equip_id','nome','ordem'] },
-  COMPONENTES:       { nome: 'Componentes',       cab: ['id','equip_id','parte_id','nome','id_cad','especialidade','responsavel','status','obs','criado_em','criado_por','atualizado_em','atualizado_por'] },
+  COMPONENTES:       { nome: 'Componentes',       cab: ['id','equip_id','parte_id','nome','id_cad','especialidade','responsavel','status','obs','criado_em','criado_por','atualizado_em','atualizado_por','id_cad_em','status_em'] },
   RESPONSABILIDADES: { nome: 'Responsabilidades', cab: ['usuario_id','equip_id','definido_em','definido_por'] },
   HISTORICO:         { nome: 'Historico',         cab: ['data_hora','usuario','nome','acao','entidade','entidade_id','equipamento','descricao','valor_anterior','valor_novo'] }
 };
@@ -67,6 +67,69 @@ function configurarSistema() {
             '=============================================';
   Logger.log(msg);
   return msg;
+}
+
+/**
+ * Preenche os carimbos de tempo dos componentes que já existiam antes
+ * dessas colunas. Rode UMA VEZ depois de atualizar o código.
+ *
+ * O Histórico é a melhor fonte: dele saem a última mudança de status e a
+ * primeira vez que o ID atual apareceu. Para o que o Histórico não cobre
+ * (itens importados, ou anteriores ao registro), cai para a data de
+ * atualização e, por fim, a de criação — nesses casos a data é aproximada.
+ */
+function migrarTempos() {
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(30000);
+    _garantirAba(ABAS.COMPONENTES);
+
+    var comps = _ler(ABAS.COMPONENTES);
+    var hist = _ler(ABAS.HISTORICO);
+
+    /* Última mudança de status por componente. O histórico é gravado em
+       ordem cronológica, então a última ocorrência vence. */
+    var statusPor = {};
+    hist.forEach(function (h) {
+      if (h.acao === 'STATUS_ALTERADO' && h.entidade_id) statusPor[h.entidade_id] = h.data_hora;
+    });
+
+    /* Primeira vez em que o ID atual aparece no histórico daquele componente. */
+    var idPor = {};
+    comps.forEach(function (c) {
+      var alvo = String(c.id_cad || '').trim();
+      if (!alvo) return;
+      for (var i = 0; i < hist.length; i++) {
+        var h = hist[i];
+        if (h.entidade_id !== c.id) continue;
+        if (String(h.valor_novo || '').indexOf(alvo) >= 0) { idPor[c.id] = h.data_hora; break; }
+      }
+    });
+
+    var n = 0, aprox = 0;
+    comps.forEach(function (c) {
+      var mudou = false;
+
+      if (!String(c.status_em || '').trim()) {
+        if (statusPor[c.id]) c.status_em = statusPor[c.id];
+        else { c.status_em = c.atualizado_em || c.criado_em || _agora(); aprox++; }
+        mudou = true;
+      }
+
+      if (!String(c.id_cad_em || '').trim() && String(c.id_cad || '').trim()) {
+        if (idPor[c.id]) c.id_cad_em = idPor[c.id];
+        else { c.id_cad_em = c.atualizado_em || c.criado_em || _agora(); aprox++; }
+        mudou = true;
+      }
+
+      if (mudou) { _atualizar(ABAS.COMPONENTES, c._linha, c); n++; }
+    });
+
+    var msg = 'Tempos preenchidos em ' + n + ' componente(s). ' +
+              aprox + ' data(s) vieram por aproximação (sem registro no histórico).';
+    Logger.log(msg);
+    return msg;
+  } finally { try { lock.releaseLock(); } catch (x) {} }
 }
 
 /** Opcional: carrega os equipamentos de exemplo do protótipo original. */
@@ -160,6 +223,9 @@ function _planilha() {
   return nova;
 }
 
+/* Conferido uma vez por execução: completar colunas a cada leitura seria caro. */
+var _abasProntas = {};
+
 function _garantirAba(def) {
   var ss = _planilha();
   var aba = ss.getSheetByName(def.nome);
@@ -167,10 +233,43 @@ function _garantirAba(def) {
     aba = ss.insertSheet(def.nome);
     aba.getRange(1, 1, 1, def.cab.length).setValues([def.cab]).setFontWeight('bold').setBackground('#efeeeb');
     aba.setFrozenRows(1);
+    _abasProntas[def.nome] = true;
+  } else if (!_abasProntas[def.nome]) {
+    _completarColunas(aba, def);
+    _abasProntas[def.nome] = true;
   }
   var padrao = ss.getSheetByName('Página1') || ss.getSheetByName('Sheet1');
   if (padrao && ss.getSheets().length > 1 && padrao.getLastRow() === 0) ss.deleteSheet(padrao);
   return aba;
+}
+
+/**
+ * Acrescenta ao FIM as colunas do cabeçalho que ainda não existem na aba.
+ * As existentes não são tocadas nem reordenadas — a leitura é posicional,
+ * então mexer na ordem quebraria os dados já gravados.
+ */
+function _completarColunas(aba, def) {
+  var largura = aba.getLastColumn();
+  var atuais = largura
+    ? aba.getRange(1, 1, 1, largura).getValues()[0].map(function (c) { return String(c).trim(); })
+    : [];
+  while (atuais.length && atuais[atuais.length - 1] === '') atuais.pop();
+
+  if (!atuais.length) {
+    aba.getRange(1, 1, 1, def.cab.length).setValues([def.cab])
+       .setFontWeight('bold').setBackground('#efeeeb');
+    return;
+  }
+
+  var faltam = def.cab.filter(function (c) { return atuais.indexOf(c) < 0; });
+  if (!faltam.length) return;
+
+  var precisa = atuais.length + faltam.length;
+  if (aba.getMaxColumns() < precisa) {
+    aba.insertColumnsAfter(aba.getMaxColumns(), precisa - aba.getMaxColumns());
+  }
+  aba.getRange(1, atuais.length + 1, 1, faltam.length).setValues([faltam])
+     .setFontWeight('bold').setBackground('#efeeeb');
 }
 
 function _ler(def) {
@@ -379,9 +478,16 @@ function carregarEstado(token) {
     var partes = _ler(ABAS.PARTES).sort(function (a, b) { return (+a.ordem || 0) - (+b.ordem || 0); });
     var comps = _ler(ABAS.COMPONENTES);
 
+    /* Equipamento sem ninguém responsável aparece no acompanhamento. */
+    var comDono = {};
+    _ler(ABAS.RESPONSABILIDADES).forEach(function (r) { comDono[r.equip_id] = true; });
+
     var porEquip = {};
     equips.forEach(function (e) {
-      porEquip[e.id] = { id: e.id, nome: e.nome, podeEditar: _podeEditar(u, e.id), partes: [] };
+      porEquip[e.id] = {
+        id: e.id, nome: e.nome, podeEditar: _podeEditar(u, e.id),
+        semDono: !comDono[e.id], partes: []
+      };
     });
     var porParte = {};
     partes.forEach(function (p) {
@@ -397,7 +503,8 @@ function carregarEstado(token) {
         id: c.id, equipId: c.equip_id, parteId: c.parte_id, nome: c.nome, idCad: c.id_cad,
         esp: c.especialidade, resp: c.responsavel,
         status: STATUS_VALIDOS.indexOf(c.status) >= 0 ? c.status : 'pendente',
-        obs: c.obs, atualizadoEm: c.atualizado_em, atualizadoPor: c.atualizado_por
+        obs: c.obs, atualizadoEm: c.atualizado_em, atualizadoPor: c.atualizado_por,
+        criadoEm: c.criado_em, idCadEm: c.id_cad_em || '', statusEm: c.status_em || ''
       });
     });
 
@@ -553,11 +660,22 @@ function salvarComponente(token, dados) {
                   ' | ' + c.especialidade + ' | ' + c.responsavel;
       var novo = registro.nome + ' | ' + (registro.id_cad || 'sem ID') + ' | ' + STATUS_LABEL[registro.status] +
                  ' | ' + registro.especialidade + ' | ' + registro.responsavel;
+
+      /* Guardados antes da cópia, para saber o que de fato mudou. */
+      var idAntes = String(c.id_cad || '').trim();
+      var statusAntes = c.status;
+
       Object.keys(registro).forEach(function (k) { c[k] = registro[k]; });
       c.parte_id = parte.id;
       c.equip_id = parte.equip_id;
       c.atualizado_em = _agora();
       c.atualizado_por = u.usuario;
+
+      /* O relógio do ID só reinicia quando ele sai do vazio; editar outro
+         campo não deve rejuvenescer um ID antigo. */
+      if (!idAntes && registro.id_cad) c.id_cad_em = _agora();
+      else if (idAntes && !registro.id_cad) c.id_cad_em = '';
+      if (statusAntes !== registro.status) c.status_em = _agora();
       _atualizar(ABAS.COMPONENTES, c._linha, c);
       _log(u, 'COMP_EDITADO', 'componente', c.id, equip.nome,
            'Editou "' + registro.nome + '" (parte: ' + parte.nome + ')', antes, novo);
@@ -569,7 +687,8 @@ function salvarComponente(token, dados) {
       id: id, equip_id: parte.equip_id, parte_id: parte.id,
       nome: registro.nome, id_cad: registro.id_cad, especialidade: registro.especialidade,
       responsavel: registro.responsavel, status: registro.status, obs: registro.obs,
-      criado_em: _agora(), criado_por: u.usuario, atualizado_em: _agora(), atualizado_por: u.usuario
+      criado_em: _agora(), criado_por: u.usuario, atualizado_em: _agora(), atualizado_por: u.usuario,
+      id_cad_em: registro.id_cad ? _agora() : '', status_em: _agora()
     });
     _log(u, 'COMP_CRIADO', 'componente', id, equip.nome,
          'Criou "' + registro.nome + '" na parte "' + parte.nome + '"', '',
@@ -591,6 +710,7 @@ function alterarStatus(token, compId, novoStatus) {
     }
     var antes = c.status;
     c.status = novoStatus;
+    if (antes !== novoStatus) c.status_em = _agora();
     c.atualizado_em = _agora();
     c.atualizado_por = u.usuario;
     _atualizar(ABAS.COMPONENTES, c._linha, c);

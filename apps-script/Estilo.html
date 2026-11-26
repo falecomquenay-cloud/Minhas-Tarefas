@@ -114,6 +114,12 @@ h2{font-size:15px;font-weight:600;letter-spacing:-.01em}
 .c-esp{width:78px;flex:none;font-size:12px;color:var(--tinta2)}
 .c-resp{width:108px;flex:none;font-size:12.5px;color:var(--cinza);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .c-acoes{display:flex;gap:6px;flex:none}
+.c-resp.sem-resp{color:var(--ambar);font-style:italic}
+.c-tempo{width:96px;flex:none;font-size:12px;line-height:1.3;white-space:nowrap}
+.c-tempo small{display:block;font-family:'IBM Plex Mono',monospace;font-size:9.5px;color:var(--cinza3);margin-top:2px}
+/* A linha inteira abre a edição */
+.comp.clicavel{cursor:pointer}
+.comp.clicavel:hover{background:#faf9f7}
 .pilula{flex:none;width:116px;padding:6px 9px;border-radius:99px;font-size:11.5px;font-weight:600;text-align:center;border:1px solid;display:inline-block}
 button.pilula{cursor:pointer}
 .mini{width:30px;height:30px;flex:none;border:1px solid rgba(0,0,0,.1);background:#fff;border-radius:7px;font-size:12px;color:var(--cinza);cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
@@ -245,6 +251,9 @@ button.pilula{cursor:pointer}
   .cartao-eq{padding:16px;gap:13px}
 
   .rolagem{overflow-x:visible}
+  /* O min-width das tabelas vem inline; sem anular aqui o celular
+     afasta o zoom para caber a largura de desktop. */
+  .rolagem .painel{min-width:0 !important}
   .grupo{min-width:0;border-radius:12px}
   .cab-tabela{display:none}
   .comp{flex-wrap:wrap;gap:9px 10px;padding:14px 15px;align-items:flex-start}
@@ -256,6 +265,10 @@ button.pilula{cursor:pointer}
   .c-equip::before,.c-resp::before{content:'';display:inline-block;width:3px;height:3px;border-radius:99px;
     background:var(--cinza3);vertical-align:middle;margin-right:7px}
   .c-id{width:auto;max-width:100%;flex:0 1 auto}
+  .c-tempo{width:auto;flex:0 1 auto;font-size:12px}
+  .c-tempo small{display:inline;margin-left:5px}
+  .c-tempo::before{content:'';display:inline-block;width:3px;height:3px;border-radius:99px;
+    background:var(--cinza3);vertical-align:middle;margin-right:7px}
   .pilula{width:auto;min-width:112px;padding:9px 14px;font-size:12px}
   .c-acoes{margin-left:auto;gap:8px}
   .mini{width:40px;height:40px;font-size:14px;border-radius:9px}
