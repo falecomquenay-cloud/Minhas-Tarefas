@@ -72,6 +72,7 @@ button.alt{background:transparent;color:var(--rose);border:2px solid var(--rose2
 <div class="wrap">
   <h1>Forca a dois</h1>
   <p class="muted small" style="margin:4px 0 0">Uma flor de bem-me-quer: cada letra errada derruba uma pétala.</p>
+  <p class="small" id="net" style="margin:4px 0 0;color:var(--leaf);font-weight:700"></p>
 
   <div id="scoreBar" class="score hide" style="margin-top:14px">
     <div class="p"><span id="n0"></span><b id="s0">0</b></div>
@@ -111,7 +112,16 @@ button.alt{background:transparent;color:var(--rose);border:2px solid var(--rose2
     <h2>O que vamos fazer?</h2>
     <button id="bCreate"></button>
     <button id="bHave" class="alt"></button>
+    <p class="muted" id="homeNote" style="margin:14px 0 0"></p>
     <button id="bReset2" class="alt">Zerar placar e trocar nomes</button>
+  </section>
+
+  <!-- Ao vivo: quem está neste celular -->
+  <section id="vSeat" class="card hide">
+    <h2>Quem está neste celular?</h2>
+    <button id="seat0"></button>
+    <button id="seat1"></button>
+    <button id="bSeatReset" class="alt">Trocar os nomes</button>
   </section>
 
   <!-- Dois celulares: código gerado -->
@@ -180,7 +190,7 @@ let st = {names:['',''], score:[0,0], picker:0, word:'', hint:'', guessed:[], wr
 try { const s = JSON.parse(localStorage.getItem('forca2') || 'null'); if (s && s.names) st = Object.assign(st, s); } catch(e) {}
 const save = () => { try { localStorage.setItem('forca2', JSON.stringify(st)); } catch(e) {} };
 
-const views = ['vSetup','vPick','vPass','vPlay','vEnd','vHome','vCode','vEnter'];
+const views = ['vSetup','vPick','vPass','vPlay','vEnd','vHome','vCode','vEnter','vSeat'];
 function show(v){
   views.forEach(x => $(x).classList.toggle('hide', x !== v));
   $('scoreBar').classList.toggle('hide', v === 'vSetup');
@@ -235,17 +245,18 @@ function renderKb(){
   $('kb').innerHTML = LETTERS.map(L => {
     const used = st.guessed.includes(L);
     const cls = used ? (letters.has(L) ? 'ok' : 'no') : '';
-    return `<button data-l="${L}" class="${cls}" ${used?'disabled':''} aria-label="Letra ${L}">${L}</button>`;
+    return `<button data-l="${L}" class="${cls}" ${used||watch?'disabled':''} aria-label="Letra ${L}">${L}</button>`;
   }).join('');
 }
 function renderPlay(){
   if (!document.querySelector('#flower .petal') || st.guessed.length === 0) drawFlower();
-  requestAnimationFrame(updatePetals); renderWord(false); renderKb();
+  requestAnimationFrame(updatePetals); renderWord(watch); renderKb();
   $('hint').innerHTML = st.hint ? `Dica: <em>${esc(st.hint)}</em>` : '';
   const r = MAX - st.wrong;
-  $('left').textContent = (st.coop ? 'Vocês dois contra a flor. ' : `Vez de ${st.names[guesser()]} adivinhar. `) + `${r} ${r===1?'pétala restante':'pétalas restantes'}`;
+  $('left').textContent = (watch ? `${st.names[1]} está adivinhando. ` : st.coop ? 'Vocês dois contra a flor. ' : `Vez de ${st.names[guesser()]} adivinhar. `) + `${r} ${r===1?'pétala restante':'pétalas restantes'}`;
 }
 function guess(L){
+  if (isLive()) return liveGuess(L);
   if (st.guessed.includes(L)) return;
   st.guessed.push(L);
   const letters = new Set([...norm(st.word)].filter(c => /[A-Z]/.test(c)));
@@ -299,16 +310,21 @@ function dec(code){
   } catch(e) { return null; }
 }
 function setMode(remote){
-  st.remote = remote; save();
+  st.remote = remote; save(); netUpdate(); if (isLive()) liveRender();
   $('mOne').classList.toggle('sel', !remote); $('mTwo').classList.toggle('sel', remote);
   $('l0').textContent = remote ? 'Seu nome (dono deste celular)' : 'Jogador 1';
   $('l1').textContent = remote ? 'Nome da outra pessoa' : 'Jogador 2';
   $('p1').placeholder = remote ? 'Nome dela' : 'Nome dela';
   $('how').textContent = remote
-    ? 'Como funciona: cada um abre o jogo no próprio celular. Você cria uma palavra e o jogo gera um código. Envie o código (por WhatsApp, por exemplo) e a outra pessoa cola no celular dela para jogar. Depois vocês trocam.'
+    ? 'Como funciona: cada um abre o jogo no próprio celular. Com o modo ao vivo conectado, a palavra que um cria aparece sozinha no celular do outro, e o placar é o mesmo nos dois. Sem conexão ao vivo, o jogo gera um código para enviar.'
     : 'Como funciona: um escolhe a palavra secreta, passa o celular, e o outro tenta adivinhar letra por letra. Acertou, ganha 1 ponto. Errou 6 vezes, o ponto vai para quem escolheu. Depois vocês trocam.';
 }
 function goHome(){
+  const live = isLive();
+  $('bHave').classList.toggle('hide', live);
+  $('homeNote').textContent = !live ? '' : G.picker === seat
+    ? `Agora é a vez de ${st.names[1]} criar a palavra. Quando ficar pronta, ela aparece aqui sozinha.`
+    : `Sua vez de criar a palavra. Ela aparece sozinha no celular de ${st.names[1]}.`;
   $('bCreate').textContent = `Criar palavra para ${st.names[1]}`;
   $('bHave').textContent = `Tenho um código de ${st.names[1]}`;
   show('vHome');
@@ -329,10 +345,11 @@ function startPick(){
   $('secret').value = ''; $('hintIn').value = ''; $('pickErr').textContent = '';
   $('secret').type = 'password'; $('bEye').textContent = 'ver';
   $('randBox').classList.toggle('hide', !!st.remote); $('bPickBack').classList.toggle('hide', !st.remote);
-  $('bPickGo').textContent = st.remote ? 'Pronto, gerar código' : 'Pronto, passar o celular';
+  $('bPickGo').textContent = isLive() ? `Pronto, enviar para ${st.names[1]}` : st.remote ? 'Pronto, gerar código' : 'Pronto, passar o celular';
   show('vPick');
 }
 function begin(word, hint, coop){
+  if (isLive()) return liveBegin(word, hint);
   st.word = word.trim().replace(/\s+/g,' '); st.hint = hint.trim(); st.coop = coop;
   st.guessed = []; st.wrong = 0; st.done = false; save();
   if (st.remote) showCode();
@@ -347,8 +364,10 @@ $('cats').addEventListener('click', e => {
   const [w, h] = list[Math.floor(Math.random() * list.length)];
   begin(w, `${b.dataset.c} · ${h}`, true);
 });
-$('bStart').addEventListener('click', () => {
+$('bStart').addEventListener('click', async () => {
   const a = $('p0').value.trim() || 'Jogador 1', b = $('p1').value.trim() || 'Jogador 2';
+  if (st.remote && liveState === 'wait') { $('bStart').textContent = 'Conectando…'; await liveReady; $('bStart').textContent = 'Começar'; }
+  if (isLive()) return liveStart(a, b);
   if (a !== st.names[0] || b !== st.names[1]) st.score = [0,0];
   st.names = [a, b]; st.picker = 0; renderScore();
   if (st.remote) goHome(); else startPick();
@@ -371,19 +390,23 @@ document.addEventListener('keydown', e => {
   const L = norm(e.key); if (/^[A-Z]$/.test(L)) guess(L);
 });
 $('bNext').addEventListener('click', () => {
+  if (isLive()) return liveNext();
   if (st.remote) return goHome();
   if (!st.coop) st.picker = 1 - st.picker; save(); startPick();
 });
-const toSetup = () => { st.score = [0,0]; save(); renderScore(); $('p0').value = st.names[0]; $('p1').value = st.names[1]; show('vSetup'); };
+const toSetup = () => { if (isLive()) return liveReset(); st.score = [0,0]; save(); renderScore(); $('p0').value = st.names[0]; $('p1').value = st.names[1]; show('vSetup'); };
 $('mOne').addEventListener('click', () => setMode(false));
 $('mTwo').addEventListener('click', () => setMode(true));
-$('bCreate').addEventListener('click', () => { st.picker = 0; st.coop = false; startPick(); });
+$('bCreate').addEventListener('click', () => { composing = true; st.picker = 0; st.coop = false; startPick(); });
 $('bHave').addEventListener('click', () => {
   $('eOther').textContent = st.names[1]; $('codeIn').value = ''; $('enterErr').textContent = ''; show('vEnter');
 });
 $('bReset2').addEventListener('click', toSetup);
 $('bBack').addEventListener('click', goHome);
-$('bPickBack').addEventListener('click', goHome);
+$('bPickBack').addEventListener('click', () => { composing = false; goHome(); });
+$('seat0').addEventListener('click', () => takeSeat(0));
+$('seat1').addEventListener('click', () => takeSeat(1));
+$('bSeatReset').addEventListener('click', () => liveReset());
 $('bCopy').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText($('codeOut').textContent); $('bCopy').textContent = 'Copiado!'; }
   catch(e) { $('bCopy').textContent = 'Toque e segure no código para copiar'; }
@@ -398,6 +421,108 @@ $('bEnterGo').addEventListener('click', () => {
 });
 $('bReset').addEventListener('click', toSetup);
 
+/* Ao vivo: dois celulares sincronizados por um documento compartilhado */
+let ref = null, G, seat = null, composing = false, watch = false, pending = 0, canWrite = true, wq = Promise.resolve(), prevStatus = '', endAt = 0, endTimer = 0, liveState = 'off', liveReady = Promise.resolve();
+function isLive(){ return !!(st.remote && ref && canWrite && G !== undefined); }
+const clone = o => JSON.parse(JSON.stringify(o));
+const nm = v => String(v == null ? '' : v).slice(0, 16) || 'Jogador';
+function netUpdate(){
+  $('net').textContent = !st.remote ? '' : ({
+    wait: 'Conectando ao modo ao vivo…',
+    none: 'Modo ao vivo indisponível aqui. O jogo funciona por códigos.',
+    ro: 'Este celular só tem permissão de leitura. O jogo funciona por códigos.',
+    on: 'Ao vivo: conectado.'
+  })[liveState] || '';
+}
+function applySnap(snap){ G = snap.exists ? snap.data() : null; liveRender(); }
+function push(g){
+  G = g; pending++; liveRender();
+  wq = wq.then(() => ref.set(g)).then(() => { if (!--pending) ref.get().then(s => { if (!pending) applySnap(s); }, () => {}); }, e => {
+    pending--;
+    if (e && e.code === 'unavailable') { $('net').textContent = 'Conexão instável. Tente de novo.'; ref.get().then(s => { if (!pending) applySnap(s); }, () => {}); return; }
+    canWrite = false; liveState = 'ro'; netUpdate(); watch = false;
+    if (st.names[0]) goHome(); else show('vSetup');
+  });
+}
+function mapG(){
+  const o = 1 - seat;
+  st.names = [nm(G.names[seat]), nm(G.names[o])];
+  st.score = [(G.score && G.score[seat]) | 0, (G.score && G.score[o]) | 0];
+  st.picker = G.picker === seat ? 0 : 1; st.word = String(G.word || '').slice(0, 30); st.hint = String(G.hint || '').slice(0, 40);
+  st.guessed = [...String(G.guessed || '')]; st.wrong = Math.min(MAX, G.wrong | 0); st.coop = false; st.done = G.status !== 'play';
+  watch = G.status === 'play' && G.picker === seat;
+}
+function fillEnd(){
+  const gs = 1 - st.picker;
+  $('endTitle').textContent = G.won ? `${st.names[gs]} acertou!` : 'A flor ficou sem pétalas';
+  $('endMsg').textContent = G.won ? `+1 ponto para ${st.names[gs]}.` : `+1 ponto para ${st.names[st.picker]}, que escolheu a palavra.`;
+  $('endWord').textContent = st.word; $('bNext').textContent = 'Próxima rodada';
+}
+function liveRender(){
+  if (!isLive()) return;
+  clearTimeout(endTimer);
+  if (!G || !Array.isArray(G.names)) {
+    seat = null; watch = false; prevStatus = ''; composing = false;
+    $('net').textContent = 'Ao vivo: conectado. Digite os nomes para começar.';
+    if (st.view !== 'vSetup') show('vSetup');
+    return;
+  }
+  seat = st.room === G.id && (st.seat === 0 || st.seat === 1) ? st.seat : null;
+  if (seat === null) {
+    watch = false; $('seat0').textContent = 'Sou ' + nm(G.names[0]); $('seat1').textContent = 'Sou ' + nm(G.names[1]);
+    $('net').textContent = 'Ao vivo: conectado.';
+    if (st.view !== 'vSeat') show('vSeat');
+    return;
+  }
+  mapG(); renderScore(); $('net').textContent = `Ao vivo: conectado com ${st.names[1]}.`;
+  const was = prevStatus; prevStatus = G.status;
+  if (G.status === 'play') { composing = false; renderPlay(); if (st.view !== 'vPlay') show('vPlay'); }
+  else if (G.status === 'done') {
+    const end = () => { fillEnd(); if (st.view !== 'vEnd') show('vEnd'); };
+    if (was === 'play') { endAt = Date.now() + (G.won ? 600 : 1300); renderPlay(); }
+    const wait = endAt - Date.now();
+    if (wait > 0) endTimer = setTimeout(end, wait); else end();
+  }
+  else if (composing) { if (st.view !== 'vPick') startPick(); }
+  else goHome();
+}
+function liveGuess(L){
+  if (G.status !== 'play' || G.picker === seat || String(G.guessed).includes(L)) return;
+  const g = clone(G); g.guessed = String(g.guessed || '') + L;
+  const letters = new Set([...norm(String(g.word))].filter(c => /[A-Z]/.test(c)));
+  if (!letters.has(L)) g.wrong = (g.wrong | 0) + 1;
+  const won = [...letters].every(c => g.guessed.includes(c));
+  if (won || g.wrong >= MAX) { g.status = 'done'; g.won = won; g.score[won ? seat : g.picker] = (g.score[won ? seat : g.picker] | 0) + 1; }
+  push(g);
+}
+function liveBegin(word, hint){
+  composing = false;
+  push(Object.assign(clone(G), {status:'play', picker:seat, word:word.trim().replace(/\s+/g,' '), hint:hint.trim(), guessed:'', wrong:0, won:false}));
+}
+function liveStart(a, b){
+  const id = Math.random().toString(36).slice(2, 10);
+  st.room = id; st.seat = 0; save();
+  push({id, names:[a, b], score:[0, 0], status:'idle', picker:1, word:'', hint:'', guessed:'', wrong:0, won:false});
+}
+function liveNext(){ push(Object.assign(clone(G), {status:'idle', word:'', hint:''})); }
+function liveReset(){ composing = false; $('p0').value = ''; $('p1').value = ''; push({reset:1}); }
+function takeSeat(i){ st.seat = i; st.room = G.id; save(); liveRender(); }
+async function initLive(){
+  if (!window.claude || typeof window.claude.use !== 'function') return;
+  liveState = 'wait'; netUpdate();
+  try {
+    const [d, user] = await Promise.all([window.claude.use('db'), window.claude.use('user')]);
+    if (!d) { liveState = 'none'; return netUpdate(); }
+    if (user && (await user.can('data.write')) === false) { canWrite = false; liveState = 'ro'; return netUpdate(); }
+    ref = d.doc('forca/sala'); liveState = 'on'; netUpdate();
+    await new Promise(done => {
+      const t = setTimeout(done, 10000);
+      ref.onSnapshot(snap => { clearTimeout(t); if (!pending) applySnap(snap); done(); },
+        () => { clearTimeout(t); ref = null; liveState = 'none'; netUpdate(); done(); });
+    });
+  } catch(e) { ref = null; liveState = 'none'; netUpdate(); }
+}
+
 /* Retomar de onde parou */
 $('p0').value = st.names[0]; $('p1').value = st.names[1]; renderScore(); setMode(!!st.remote);
 if (st.names[0] && st.view && st.view !== 'vSetup') {
@@ -408,6 +533,7 @@ if (st.names[0] && st.view && st.view !== 'vSetup') {
   else if (st.view === 'vEnd') { st.done = true; startPick(); }
   else startPick();
 } else show('vSetup');
+liveReady = initLive();
 }
 </script>
 </body>
