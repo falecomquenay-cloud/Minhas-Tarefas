@@ -61,6 +61,8 @@ button.alt{background:transparent;color:var(--rose);border:2px solid var(--rose2
 .small{font-size:14px}
 .cats{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 .cats button{width:auto;flex:1 1 120px;margin:0;font-size:15px;min-height:44px}
+.seg button.sel{background:var(--rose);color:#fff;border-color:var(--rose)}
+.code{font:600 clamp(20px,6vw,26px) Fredoka,monospace;letter-spacing:.04em;background:var(--bg);border:2px dashed var(--rose2);border-radius:14px;padding:14px;margin:12px 0 0;user-select:all;-webkit-user-select:all;overflow-wrap:anywhere}
 .hide{display:none!important}
 .eye{position:relative}.eye button{position:absolute;right:6px;top:6px;width:auto;min-height:36px;margin:0;padding:4px 10px;font-size:13px;background:var(--rose2);color:var(--ink)}
 @media (prefers-reduced-motion:reduce){.petal{transition:none}}
@@ -79,13 +81,14 @@ button.alt{background:transparent;color:var(--rose);border:2px solid var(--rose2
 
   <!-- Configuração -->
   <section id="vSetup" class="card">
-    <h2>Quem vai jogar?</h2>
-    <label for="p0">Jogador 1</label>
+    <h2>Como vocês vão jogar?</h2>
+    <div class="row seg"><button id="mOne" class="alt" type="button">Um celular só</button><button id="mTwo" class="alt" type="button">Cada um no seu</button></div>
+    <label for="p0" id="l0">Jogador 1</label>
     <input id="p0" maxlength="16" placeholder="Seu nome" autocomplete="off">
-    <label for="p1">Jogador 2</label>
+    <label for="p1" id="l1">Jogador 2</label>
     <input id="p1" maxlength="16" placeholder="Nome dela" autocomplete="off">
     <button id="bStart">Começar</button>
-    <p class="muted small" style="margin:14px 0 0">Como funciona: um escolhe a palavra secreta, passa o celular, e o outro tenta adivinhar letra por letra. Acertou, ganha 1 ponto. Errou 6 vezes, o ponto vai para quem escolheu. Depois vocês trocam.</p>
+    <p class="muted small" id="how" style="margin:14px 0 0">Como funciona: um escolhe a palavra secreta, passa o celular, e o outro tenta adivinhar letra por letra. Acertou, ganha 1 ponto. Errou 6 vezes, o ponto vai para quem escolheu. Depois vocês trocam.</p>
   </section>
 
   <!-- Escolher palavra -->
@@ -98,8 +101,37 @@ button.alt{background:transparent;color:var(--rose);border:2px solid var(--rose2
     <input id="hintIn" maxlength="40" autocomplete="off" placeholder="Ex.: viagem">
     <p id="pickErr" class="small" style="color:var(--rose);margin:8px 0 0"></p>
     <button id="bPickGo">Pronto, passar o celular</button>
-    <p class="muted small" style="margin:16px 0 4px">Ou deixe o celular sortear (aí os dois podem jogar juntos):</p>
-    <div class="cats" id="cats"></div>
+    <div id="randBox"><p class="muted small" style="margin:16px 0 4px">Ou deixe o celular sortear (aí os dois podem jogar juntos):</p>
+    <div class="cats" id="cats"></div></div>
+    <button id="bPickBack" class="alt hide" type="button">Voltar</button>
+  </section>
+
+  <!-- Dois celulares: início -->
+  <section id="vHome" class="card hide">
+    <h2>O que vamos fazer?</h2>
+    <button id="bCreate"></button>
+    <button id="bHave" class="alt"></button>
+    <button id="bReset2" class="alt">Zerar placar e trocar nomes</button>
+  </section>
+
+  <!-- Dois celulares: código gerado -->
+  <section id="vCode" class="card center hide">
+    <h2>Envie este código para <span id="cOther"></span></h2>
+    <p class="code" id="codeOut"></p>
+    <button id="bCopy">Copiar código</button>
+    <p class="muted small" id="codeHelp" style="margin:12px 0 0"></p>
+    <p style="font-weight:700;margin:20px 0 0">Quando a rodada terminar: <span id="cOther2"></span> acertou a palavra?</p>
+    <div class="row"><button id="bYes">Acertou</button><button id="bNo" class="alt">Não acertou</button></div>
+  </section>
+
+  <!-- Dois celulares: digitar código -->
+  <section id="vEnter" class="card hide">
+    <h2>Cole o código de <span id="eOther"></span></h2>
+    <label for="codeIn">Código da palavra</label>
+    <input id="codeIn" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Ex.: K7QA M2XD ...">
+    <p id="enterErr" class="small" style="color:var(--rose);margin:8px 0 0"></p>
+    <button id="bEnterGo">Jogar</button>
+    <button id="bBack" class="alt" type="button">Voltar</button>
   </section>
 
   <!-- Passar o celular -->
@@ -148,7 +180,7 @@ let st = {names:['',''], score:[0,0], picker:0, word:'', hint:'', guessed:[], wr
 try { const s = JSON.parse(localStorage.getItem('forca2') || 'null'); if (s && s.names) st = Object.assign(st, s); } catch(e) {}
 const save = () => { try { localStorage.setItem('forca2', JSON.stringify(st)); } catch(e) {} };
 
-const views = ['vSetup','vPick','vPass','vPlay','vEnd'];
+const views = ['vSetup','vPick','vPass','vPlay','vEnd','vHome','vCode','vEnter'];
 function show(v){
   views.forEach(x => $(x).classList.toggle('hide', x !== v));
   $('scoreBar').classList.toggle('hide', v === 'vSetup');
@@ -237,7 +269,57 @@ function finish(won){
     $('endMsg').textContent = `+1 ponto para ${st.names[st.picker]}, que escolheu a palavra.`;
   }
   $('endWord').textContent = st.word;
+  if (st.remote) $('endMsg').textContent += ` Conte o resultado para ${st.names[st.picker]}.`;
+  $('bNext').textContent = st.remote ? 'Continuar' : 'Próxima rodada';
   st.done = true; save(); renderScore(); show('vEnd');
+}
+
+/* Código para jogar em dois celulares */
+const KEY = [83,41,117,22,96,58,13,77], B32 = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+function enc(word, hint){
+  const b = [...new TextEncoder().encode(word + '\n' + hint)];
+  const x = [b.reduce((a,c) => (a+c)%256, 0), ...b].map((c,i) => c ^ KEY[i%KEY.length] ^ (i*7 & 255));
+  let bits = '', out = '';
+  x.forEach(c => bits += c.toString(2).padStart(8,'0'));
+  while (bits.length % 5) bits += '0';
+  for (let i = 0; i < bits.length; i += 5) out += B32[parseInt(bits.slice(i,i+5), 2)];
+  return out.replace(/(.{4})/g, '$1 ').trim();
+}
+function dec(code){
+  try {
+    const c = code.toUpperCase().replace(/[^A-Z0-9]/g,'').replace(/O/g,'0').replace(/0/g,'Q').replace(/I|1/g,'L');
+    let bits = '';
+    for (const ch of c) { const v = B32.indexOf(ch); if (v < 0) return null; bits += v.toString(2).padStart(5,'0'); }
+    const x = [];
+    for (let i = 0; i + 8 <= bits.length; i += 8) x.push(parseInt(bits.slice(i,i+8), 2) ^ KEY[x.length%KEY.length] ^ (x.length*7 & 255));
+    const sum = x.shift();
+    if (!x.length || x.reduce((a,v) => (a+v)%256, 0) !== sum) return null;
+    const [w, h = ''] = new TextDecoder('utf-8', {fatal:true}).decode(new Uint8Array(x)).split('\n');
+    return w ? {w, h} : null;
+  } catch(e) { return null; }
+}
+function setMode(remote){
+  st.remote = remote; save();
+  $('mOne').classList.toggle('sel', !remote); $('mTwo').classList.toggle('sel', remote);
+  $('l0').textContent = remote ? 'Seu nome (dono deste celular)' : 'Jogador 1';
+  $('l1').textContent = remote ? 'Nome da outra pessoa' : 'Jogador 2';
+  $('p1').placeholder = remote ? 'Nome dela' : 'Nome dela';
+  $('how').textContent = remote
+    ? 'Como funciona: cada um abre o jogo no próprio celular. Você cria uma palavra e o jogo gera um código. Envie o código (por WhatsApp, por exemplo) e a outra pessoa cola no celular dela para jogar. Depois vocês trocam.'
+    : 'Como funciona: um escolhe a palavra secreta, passa o celular, e o outro tenta adivinhar letra por letra. Acertou, ganha 1 ponto. Errou 6 vezes, o ponto vai para quem escolheu. Depois vocês trocam.';
+}
+function goHome(){
+  $('bCreate').textContent = `Criar palavra para ${st.names[1]}`;
+  $('bHave').textContent = `Tenho um código de ${st.names[1]}`;
+  show('vHome');
+}
+function showCode(){
+  const o = st.names[1];
+  $('cOther').textContent = o; $('cOther2').textContent = o;
+  $('codeOut').textContent = enc(st.word, st.hint);
+  $('bCopy').textContent = 'Copiar código';
+  $('codeHelp').textContent = `${o} abre o jogo no celular, toca em "Tenho um código de ${st.names[0]}" e cola o código. Os espaços não importam.`;
+  show('vCode');
 }
 
 /* Fluxo */
@@ -246,12 +328,15 @@ function startPick(){
   $('pickOther').textContent = st.names[1 - st.picker];
   $('secret').value = ''; $('hintIn').value = ''; $('pickErr').textContent = '';
   $('secret').type = 'password'; $('bEye').textContent = 'ver';
+  $('randBox').classList.toggle('hide', !!st.remote); $('bPickBack').classList.toggle('hide', !st.remote);
+  $('bPickGo').textContent = st.remote ? 'Pronto, gerar código' : 'Pronto, passar o celular';
   show('vPick');
 }
 function begin(word, hint, coop){
   st.word = word.trim().replace(/\s+/g,' '); st.hint = hint.trim(); st.coop = coop;
   st.guessed = []; st.wrong = 0; st.done = false; save();
-  if (coop) { renderPlay(); show('vPlay'); }
+  if (st.remote) showCode();
+  else if (coop) { renderPlay(); show('vPlay'); }
   else { $('passName').textContent = st.names[guesser()]; show('vPass'); }
 }
 
@@ -265,7 +350,8 @@ $('cats').addEventListener('click', e => {
 $('bStart').addEventListener('click', () => {
   const a = $('p0').value.trim() || 'Jogador 1', b = $('p1').value.trim() || 'Jogador 2';
   if (a !== st.names[0] || b !== st.names[1]) st.score = [0,0];
-  st.names = [a, b]; st.picker = 0; renderScore(); startPick();
+  st.names = [a, b]; st.picker = 0; renderScore();
+  if (st.remote) goHome(); else startPick();
 });
 $('bEye').addEventListener('click', () => {
   const s = $('secret'); const hidden = s.type === 'password';
@@ -284,17 +370,41 @@ document.addEventListener('keydown', e => {
   if (st.view !== 'vPlay' || st.done || st.wrong >= MAX) return;
   const L = norm(e.key); if (/^[A-Z]$/.test(L)) guess(L);
 });
-$('bNext').addEventListener('click', () => { if (!st.coop) st.picker = 1 - st.picker; save(); startPick(); });
-$('bReset').addEventListener('click', () => {
-  st.score = [0,0]; save();
-  $('p0').value = st.names[0]; $('p1').value = st.names[1]; show('vSetup');
+$('bNext').addEventListener('click', () => {
+  if (st.remote) return goHome();
+  if (!st.coop) st.picker = 1 - st.picker; save(); startPick();
 });
+const toSetup = () => { st.score = [0,0]; save(); renderScore(); $('p0').value = st.names[0]; $('p1').value = st.names[1]; show('vSetup'); };
+$('mOne').addEventListener('click', () => setMode(false));
+$('mTwo').addEventListener('click', () => setMode(true));
+$('bCreate').addEventListener('click', () => { st.picker = 0; st.coop = false; startPick(); });
+$('bHave').addEventListener('click', () => {
+  $('eOther').textContent = st.names[1]; $('codeIn').value = ''; $('enterErr').textContent = ''; show('vEnter');
+});
+$('bReset2').addEventListener('click', toSetup);
+$('bBack').addEventListener('click', goHome);
+$('bPickBack').addEventListener('click', goHome);
+$('bCopy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('codeOut').textContent); $('bCopy').textContent = 'Copiado!'; }
+  catch(e) { $('bCopy').textContent = 'Toque e segure no código para copiar'; }
+});
+$('bYes').addEventListener('click', () => { st.score[1]++; st.word = ''; save(); renderScore(); goHome(); });
+$('bNo').addEventListener('click', () => { st.score[0]++; st.word = ''; save(); renderScore(); goHome(); });
+$('bEnterGo').addEventListener('click', () => {
+  const r = dec($('codeIn').value);
+  if (!r) { $('enterErr').textContent = 'Código inválido. Confira se copiou tudo.'; return; }
+  st.picker = 1; st.coop = false; st.word = r.w; st.hint = r.h; st.guessed = []; st.wrong = 0; st.done = false; save();
+  renderPlay(); show('vPlay');
+});
+$('bReset').addEventListener('click', toSetup);
 
 /* Retomar de onde parou */
-$('p0').value = st.names[0]; $('p1').value = st.names[1]; renderScore();
+$('p0').value = st.names[0]; $('p1').value = st.names[1]; renderScore(); setMode(!!st.remote);
 if (st.names[0] && st.view && st.view !== 'vSetup') {
   if (st.view === 'vPlay' && st.word && !st.done) { renderPlay(); show('vPlay'); }
   else if (st.view === 'vPass' && st.word) { $('passName').textContent = st.names[guesser()]; show('vPass'); }
+  else if (st.remote && st.view === 'vCode' && st.word) showCode();
+  else if (st.remote) goHome();
   else if (st.view === 'vEnd') { st.done = true; startPick(); }
   else startPick();
 } else show('vSetup');
